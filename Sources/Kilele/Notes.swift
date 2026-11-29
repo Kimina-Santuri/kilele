@@ -163,7 +163,8 @@ final class Notes: ObservableObject {
 
     /// Copies a file into notes/assets (as Tsuzuri's attach does) and links it from Inbox or today's journal.
     /// `moving` removes the original afterwards (voice memos recorded to a temporary file).
-    func attach(_ file: URL, moving: Bool = false) {
+    /// `into`: a specific note (a project's note from Ngome) instead of Inbox/journal; the link goes at its end.
+    func attach(_ file: URL, moving: Bool = false, into note: URL? = nil) {
         io.async { [weak self] in
             guard let self else { return }
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -187,6 +188,7 @@ final class Notes: ObservableObject {
             else if ["mp4", "mov", "webm", "mkv", "avi", "m4v"].contains(kind) { line = "[▶ \(stem)](\(link))" }
             else if ["mp3", "wav", "m4a", "ogg", "flac", "aac"].contains(kind) { line = "[♪ \(stem)](\(link))" }
             else { line = "[📎 \(target.lastPathComponent)](\(link))" }
+            if let note { self.append("- " + line, to: note, done: "Added \(target.lastPathComponent) to \(note.deletingPathExtension().lastPathComponent)"); return }
             DispatchQueue.main.async { self.add("- " + line, file: target.lastPathComponent) }
         }
     }
@@ -255,6 +257,19 @@ final class Notes: ObservableObject {
         }
     }
 
+    /// Adds a line after the last non-empty line of a note (only inside the notes folder).
+    private func append(_ item: String, to url: URL, done: String) {
+        io.async { [weak self] in
+            guard let self else { return }
+            guard url.standardizedFileURL.path.hasPrefix(self.root.standardizedFileURL.path + "/"),
+                  let text = try? String(contentsOf: url, encoding: .utf8) else { self.report("Couldn't open \(url.lastPathComponent)."); return }
+            var lines = text.components(separatedBy: "\n")
+            while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+            lines.append(item); lines.append("")
+            self.write(lines.joined(separator: "\n"), to: url, done: done)
+        }
+    }
+
     private func write(_ text: String, to url: URL, done: String) {
         do { try text.write(to: url, atomically: true, encoding: .utf8) } catch { report("Couldn't save \(url.lastPathComponent)."); return }
         report(done)
@@ -286,6 +301,17 @@ final class Notes: ObservableObject {
             self.syncWork = work
             DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: work)
         }
+    }
+
+    // MARK: Opening notes
+
+    /// Opens a note in Ngome (the notes hub since 2026-11-28) through an ngome:// link; falls back to Tsuzuri in iTerm
+    /// when Ngome isn't installed. `args` is "today", a note name, or empty for Home.
+    func open(_ args: String = "") {
+        guard NgomeLink.isInstalled else { openTsuzuri(args); return }
+        var c = URLComponents(); c.scheme = "ngome"
+        if args == "today" { c.host = "today" } else { c.host = "note"; c.queryItems = [URLQueryItem(name: "name", value: args.isEmpty ? "Home" : args)] }
+        if let url = c.url { NSWorkspace.shared.open(url) }
     }
 
     // MARK: Tsuzuri

@@ -41,6 +41,7 @@ final class NotchModel: ObservableObject {
     let tempo = TapTempo()
     let lyrics = Lyrics()
     let slots = StudioSlots()
+    let ngome = NgomeLink()
     let focus = FocusTimer()
     let memo = VoiceMemo()
     let autoShelf = AutoShelf()
@@ -203,6 +204,12 @@ final class NotchController {
             self?.heldOpen = true
             self?.open(.notes, focusCapture: true)
         }
+        // ⌃⌥K brings Ngome forward with its command palette open, from any app.
+        hotKeys.register(key: kVK_ANSI_K, modifiers: controlKey | optionKey) { [weak self] in
+            guard let self else { return }
+            if NgomeLink.isInstalled { self.model.ngome.openPalette() }
+            else { self.model.flash(HUDEvent(symbol: "exclamationmark.triangle.fill", text: "Ngome isn't installed")) }
+        }
         // Esc closes the notch while it's open.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.model.expanded, event.keyCode == UInt16(kVK_Escape) else { return event }
@@ -315,6 +322,7 @@ final class NotchController {
             model.agenda.start()
             model.notes.reload()
             model.slots.reload()
+            model.ngome.reload()
         } else {
             heldOpen = false
             model.mirror.hide()

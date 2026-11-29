@@ -227,16 +227,48 @@ struct LevelBar: View {
     }
 }
 
-/// Little bouncing bars while music plays.
-struct EqualizerBars: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<4, id: \.self) { i in
-                    Capsule().fill(.white).frame(width: 2.5, height: 3 + 9 * abs(sin(t * 3.2 + Double(i) * 0.9)))
-                }
+/// Little bouncing bars while music plays. Core Animation runs them in the window server, so the app does no work
+/// per frame (a SwiftUI timeline here re-laid-out the whole notch 24 times a second, about 8% of a core).
+struct EqualizerBars: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { BarsView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class BarsView: NSView {
+        private var bars: [CALayer] = []
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            for _ in 0..<4 {
+                let bar = CALayer()
+                bar.backgroundColor = NSColor.white.cgColor
+                bar.cornerRadius = 1.25
+                layer?.addSublayer(bar)
+                bars.append(bar)
             }
+        }
+        required init?(coder: NSCoder) { nil }
+        override var isFlipped: Bool { true }
+        override func layout() {
+            super.layout()
+            let w: CGFloat = 2.5, gap: CGFloat = 2, full = bounds.height
+            let x0 = (bounds.width - (4 * w + 3 * gap)) / 2
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for (i, bar) in bars.enumerated() {
+                bar.bounds = CGRect(x: 0, y: 0, width: w, height: full)
+                bar.position = CGPoint(x: x0 + CGFloat(i) * (w + gap) + w / 2, y: full / 2)
+                // Same motion as before: 3 pt to the full height and back about once a second, each bar out of step.
+                let bounce = CABasicAnimation(keyPath: "bounds.size.height")
+                bounce.fromValue = min(3, full)
+                bounce.toValue = full
+                bounce.duration = 0.49
+                bounce.autoreverses = true
+                bounce.repeatCount = .infinity
+                bounce.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                bounce.timeOffset = Double(i) * 0.28
+                bounce.isRemovedOnCompletion = false
+                bar.add(bounce, forKey: "bounce")
+            }
+            CATransaction.commit()
         }
     }
 }
@@ -309,10 +341,10 @@ struct ExpandedView: View {
                 } else {
                     switch model.tab {
                     case .now: NowTab(player: player, lyrics: model.lyrics, outputs: model.outputs, tempo: model.tempo)
-                    case .today: TodayTab(agenda: model.agenda, slots: model.slots, focus: model.focus)
+                    case .today: TodayTab(agenda: model.agenda, slots: model.slots, focus: model.focus, ngome: model.ngome)
                     case .alerts: AlertsTab(alerts: model.alerts)
                     case .notes: NotesTab(notes: notes, focus: model.focus, memo: model.memo)
-                    case .shelf: ShelfTab(shelf: shelf, notes: notes, autoShelf: model.autoShelf, dropping: model.dropping)
+                    case .shelf: ShelfTab(shelf: shelf, notes: notes, autoShelf: model.autoShelf, dropping: model.dropping, ngome: model.ngome)
                     }
                 }
             }
@@ -521,6 +553,7 @@ struct TodayTab: View {
     @ObservedObject var agenda: Agenda
     @ObservedObject var slots: StudioSlots
     @ObservedObject var focus: FocusTimer
+    @ObservedObject var ngome: NgomeLink
 
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
@@ -528,12 +561,13 @@ struct TodayTab: View {
             Rectangle().fill(.white.opacity(0.12)).frame(width: 1)
             VStack(alignment: .leading, spacing: 10) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in countdown(at: context.date) }
+                if ngome.installed, let p = ngome.projects.first { StudioCard(ngome: ngome, project: p) }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("OPEN NEXT AT SANTURI").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.45))
                     if slots.slots.isEmpty {
                         Text(slots.failed ? "Couldn't reach the bookings site." : "Checking the studio…").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
                     }
-                    ForEach(slots.slots) { slot in
+                    ForEach(slots.slots.prefix(ngome.installed && !ngome.projects.isEmpty ? 2 : 6)) { slot in
                         Button { slots.book(slot) } label: {
                             HStack {
                                 Text(slot.name).font(.system(size: 12)).lineLimit(1)
@@ -933,9 +967,9 @@ struct NotesTab: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    Pill(title: "Today", symbol: "calendar") { notes.openTsuzuri("today") }
-                    Pill(title: "Home", symbol: "house") { notes.openTsuzuri() }
-                    Pill(title: "Inbox", symbol: "tray") { notes.openTsuzuri("Inbox") }
+                    Pill(title: "Today", symbol: "calendar") { notes.open("today") }
+                    Pill(title: "Home", symbol: "house") { notes.open() }
+                    Pill(title: "Inbox", symbol: "tray") { notes.open("Inbox") }
                 }
                 Text(memo.denied ? "Microphone access is off (System Settings › Privacy & Security)." : notes.status)
                     .font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
@@ -954,13 +988,13 @@ struct NotesTab: View {
                             Text(todo.text).font(.system(size: 12)).lineLimit(1)
                                 .foregroundStyle(todo.due.map { $0 < Calendar.current.startOfDay(for: Date()) } == true ? Color.orange : .white)
                             Spacer(minLength: 6)
-                            Button(todo.note) { notes.openTsuzuri(todo.note) }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
+                            Button(todo.note) { notes.open(todo.note) }.buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
                         }
                     }
                     if !notes.inProgress.isEmpty {
                         Text("IN PROGRESS").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.45)).padding(.top, 6)
                         ForEach(notes.inProgress) { card in
-                            Button { notes.openTsuzuri(card.note ?? "Tasks") } label: {
+                            Button { notes.open(card.note ?? "Tasks") } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "square.stack").font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
                                     Text(card.title).font(.system(size: 12)).lineLimit(1)
@@ -1009,11 +1043,82 @@ struct Pill: View {
 
 // MARK: Shelf tab
 
+/// From Ngome's status file: the latest project (cover, BPM, key) with play and Open in Live, the next gig and how
+/// much needs attention. Clicking the title opens its page in Ngome; ⌘K opens Ngome's palette.
+struct StudioCard: View {
+    @ObservedObject var ngome: NgomeLink
+    let project: NgomeLink.Project
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("IN THE STUDIO").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.45))
+                Spacer()
+                if let g = ngome.nextGig {
+                    Text("🎤 \(g.venue) \(Self.inDays(g.date))").font(.system(size: 10)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+                if ngome.attention > 0 {
+                    Button { ngome.openOverview() } label: {
+                        Text("⚑ \(ngome.attention)").font(.system(size: 10, weight: .bold).monospacedDigit()).foregroundStyle(.orange)
+                    }.buttonStyle(.plain).help("\(ngome.attention) things need attention in Ngome")
+                }
+                Button { ngome.openPalette() } label: { Text("⌘K").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.6)) }
+                    .buttonStyle(.plain).help("Ngome's command palette (⌃⌥K from anywhere)")
+            }
+            HStack(spacing: 8) {
+                cover.frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Button { ngome.openProject(project) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(project.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Text(details).font(.system(size: 10).monospacedDigit()).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    }
+                }.buttonStyle(.plain).help("Open its page in Ngome")
+                Spacer(minLength: 4)
+                if let d = project.demo {
+                    Button { ngome.togglePlay(d) } label: { Image(systemName: ngome.playing == d ? "pause.fill" : "play.fill").font(.system(size: 11)) }
+                        .buttonStyle(.plain).help("Play the demo")
+                }
+                if project.set != nil {
+                    Button { ngome.openInLive(project) } label: { Image(systemName: "arrow.up.forward.app").font(.system(size: 12)) }
+                        .buttonStyle(.plain).help("Open in Live")
+                }
+            }
+        }
+    }
+
+    private var details: String {
+        var bits: [String] = []
+        if let b = project.bpm { bits.append("\(b) BPM") }
+        if let k = project.musicalKey { bits.append(k) }
+        if let s = project.status { bits.append(s) }
+        if let d = project.saved { bits.append(RelativeDateTimeFormatter().localizedString(for: d, relativeTo: Date())) }
+        return bits.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var cover: some View {
+        if let a = project.art, let img = NSImage(contentsOfFile: a) {
+            Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+        } else {
+            ZStack {
+                LinearGradient(colors: [.purple.opacity(0.7), .indigo.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Text(String(project.title.prefix(1)).uppercased()).font(.system(size: 13, weight: .semibold))
+            }
+        }
+    }
+
+    static func inDays(_ date: Date) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day ?? 0
+        return days <= 0 ? "today" : days == 1 ? "tomorrow" : "in \(days) d"
+    }
+}
+
 struct ShelfTab: View {
     @ObservedObject var shelf: Shelf
     @ObservedObject var notes: Notes
     @ObservedObject var autoShelf: AutoShelf
     var dropping: Bool
+    @ObservedObject var ngome: NgomeLink
 
     var body: some View {
         if shelf.items.isEmpty {
@@ -1025,7 +1130,7 @@ struct ShelfTab: View {
                 HStack(alignment: .top) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 10) {
-                            ForEach(shelf.items) { item in ShelfTile(shelf: shelf, notes: notes, item: item) }
+                            ForEach(shelf.items) { item in ShelfTile(shelf: shelf, notes: notes, item: item, ngome: ngome) }
                         }
                     }
                     Button("Clear") { shelf.clear() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
@@ -1041,6 +1146,24 @@ struct ShelfTile: View {
     @ObservedObject var shelf: Shelf
     var notes: Notes
     var item: Shelf.Item
+    @ObservedObject var ngome: NgomeLink
+
+    /// Ngome projects this file can go to: demo (audio files), or the project's note.
+    @ViewBuilder private var ngomeMenus: some View {
+        if ngome.installed && !ngome.projects.isEmpty {
+            if NgomeLink.isAudio(item.url) {
+                Menu("Set as demo for") {
+                    ForEach(ngome.projects) { p in Button(p.title) { ngome.setDemo(item.url, for: p) } }
+                }
+            }
+            let withNotes = ngome.projects.filter { $0.note != nil }
+            if notes.available && !withNotes.isEmpty {
+                Menu("Add to project note") {
+                    ForEach(withNotes) { p in Button(p.noteName ?? p.title) { notes.attach(item.url, into: URL(fileURLWithPath: p.note!)) } }
+                }
+            }
+        }
+    }
 
     private var hovering: Bool { shelf.hovered == item.id }
     private func remove() { shelf.remove(item) }
@@ -1064,6 +1187,16 @@ struct ShelfTile: View {
                     .buttonStyle(.plain).foregroundStyle(.white.opacity(0.8)).help("Add to notes (copied into notes/assets, linked in Inbox or today's journal)")
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if hovering && ngome.installed && NgomeLink.isAudio(item.url) && !ngome.projects.isEmpty {
+                Menu { ForEach(ngome.projects) { p in Button(p.title) { ngome.setDemo(item.url, for: p) } } } label: {
+                    Image(systemName: "waveform.badge.plus").font(.system(size: 12))
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .foregroundStyle(.white.opacity(0.8)).help("Set as the demo of an Ngome project")
+                .offset(y: -18)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if hovering {
                 Button(action: airDrop) { Image(systemName: "square.and.arrow.up.circle.fill").font(.system(size: 13)) }
@@ -1079,6 +1212,7 @@ struct ShelfTile: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
             Button("AirDrop…", action: airDrop)
             if notes.available { Button("Add to notes") { notes.attach(item.url) } }
+            ngomeMenus
             Divider()
             Button("Remove from shelf", action: remove)
         }

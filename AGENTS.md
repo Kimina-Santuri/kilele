@@ -119,3 +119,31 @@ Tabs are now **Now** (music), **Today** (calendar, countdown, studio), **Notes**
 - User's request: list Kilele on kimina.co.ke's Tech page and make this repo public. Added `LICENSE` (MIT, same as push2-traktor and alien-orrery) and a Licence line in the README; the bundled mediaremote-adapter keeps its BSD-3 licence.
 - Checked before going public: no secrets in the files or history. The only key is the Santuri Bookings publishable key in `StudioSlots.swift`, which is public by design. The user accepted that these notes name djpractice@santuri.org and the Santuri calendar names.
 - `Updater.swift` now uses GitHub's public API (no `gh` needed) because the repo is public.
+
+## 2026-11-11: CPU use cut from ~15% to ~2%
+- User's question: why Kilele uses 16% of a core. Profiled with `sample` (10 s) on the running app (up 2 days, audio playing in Brave).
+- **Equaliser bars (~8-10%):** `EqualizerBars` was a SwiftUI `TimelineView` at 24 fps, and every frame made `NSHostingView` re-lay-out the whole notch window. Now an `NSViewRepresentable` with four `CALayer`s and a repeating `bounds.size.height` animation (same motion: 3 pt to full height, ~1 s cycle, bars out of step), run by the window server. Test window with a 20-view tree: old 4% of a core, new 0.3%; captures show the bars moving and looking the same.
+- **Banner catcher (~4%):** `BannerCatcher` listed every running app and walked Notification Center's AX tree every 0.3 s. Now `tick()` keeps the `NSRunningApplication` (refound only if it quits) and each 0.3 s reads only the window count; a change (a banner arrives as a new window: 4 → 5 when a test notification showed) means full scans for 8 s, otherwise a full scan every 3 s as a fallback. Still about 1.7% for the cheap check; an `AXObserver` on window creation could remove it.
+- After installing: 1.8% over 60 s (Kilele showed nothing playing then, so the bars weren't on screen; their cost was checked in the test window instead). Not verified: a real banner being closed by the new scanner (the window-count change was checked with a probe, not the app), the bars in the real notch with music playing.
+
+## 2026-11-29: Ngome integration
+
+- The user's request: Kilele integrations with Ngome (their HQ app, `~/Documents/ngome`, the notes hub since
+  2026-11-28). All four options picked. `NgomeLink` (`Ngome.swift`) reads Ngome's
+  `~/Library/Application Support/Ngome/status.json` when the notch opens (only if the file changed) and sends
+  `ngome://` links; Kilele never writes Ngome's data. `NgomeLink.isInstalled` = some app handles `ngome://`.
+- **Notes open in Ngome:** `Notes.open(_:)` (Today/Home/Inbox pills, to-do note names, In-progress cards) opens
+  `ngome://today` or `ngome://note?name=…`; falls back to `openTsuzuri` (iTerm) when Ngome isn't installed. Capture to
+  Today still creates the journal with `tsuzuri today -n` (Ngome's own is byte-identical).
+- **Studio card** (Today tab, right column, under the countdown): newest project (cover from Ngome's art or a letter,
+  title → project page in Ngome, BPM · key · status · age, play its demo inside Kilele with AVAudioPlayer, Open in
+  Live), next gig ("🎤 venue in N d"), ⚑ attention count (→ Ngome Overview) and ⌘K (→ palette). Studio slots drop to 2
+  rows while the card shows.
+- **Shelf:** audio tiles get a hover waveform menu and right-click "Set as demo for ▸" (Ngome's 8 recent projects →
+  `ngome://demo`); any file gets "Add to project note ▸" for projects with a note (`Notes.attach(_:into:)` copies into
+  `notes/assets/` and appends the link at the end of that note; refuses notes outside the notes folder).
+- **⌃⌥K** (Carbon hot key) opens Ngome's command palette from any app; a notice if Ngome isn't installed.
+- Checked 2026-11-29 (installed in /Applications, `--open today`, screenshot of Kilele's panel only): the studio card
+  showed Kata Kata (128 BPM · 1 day ago, Open in Live, ⚑ 8, ⌘K). ⌃⌥K brought Ngome up with the palette. Not tried:
+  the shelf menus, Kilele's note buttons by click (the same links were checked with `open`), demo playback (no project
+  has a demo yet), cover art (none set). The 2026-11-11 CPU changes were still uncommitted and are in this build too.

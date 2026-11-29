@@ -286,18 +286,38 @@ final class BannerCatcher {
     init() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2, repeating: 0.3)
-        timer.setEventHandler { [weak self] in self?.scan() }
+        timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         self.timer = timer
     }
     private var timer: DispatchSourceTimer?
 
-    private func scan() {
-        guard AXIsProcessTrusted(),
-              let pid = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.notificationcenterui" })?.processIdentifier else { return }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        for window in Self.attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+    /// Notification Center, found once and kept until it quits, rather than listing every running app each pass.
+    private var center: NSRunningApplication?
+    private var centerApp: AXUIElement?
+    private var lastWindowCount = -1, ticks = 0
+    private var busyUntil = Date.distantPast
+
+    /// Every 0.3 s only the window count is read (one cheap question). A banner arrives as a new window, so a change
+    /// means a full look through the windows for the next 8 seconds; otherwise a full look happens every 3 s as a fallback.
+    private func tick() {
+        guard AXIsProcessTrusted() else { return }
+        if center == nil || center!.isTerminated {
+            center = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.notificationcenterui" })
+            centerApp = center.map { AXUIElementCreateApplication($0.processIdentifier) }
+            if let centerApp { AXUIElementSetMessagingTimeout(centerApp, 0.5) }
+            lastWindowCount = -1
+        }
+        guard let app = centerApp else { return }
+        let windows = Self.attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        ticks += 1
+        if windows.count != lastWindowCount { lastWindowCount = windows.count; busyUntil = Date().addingTimeInterval(8) }
+        guard Date() < busyUntil || ticks % 10 == 0 else { return }
+        scan(windows)
+    }
+
+    private func scan(_ windows: [AXUIElement]) {
+        for window in windows {
             for element in Self.banners(in: window, depth: 0) {
                 guard let uuid = (Self.attr(element, "AXIdentifier") as? String).flatMap(UUID.init(uuidString:)) else { continue }
                 let id = withUnsafeBytes(of: uuid.uuid) { Data($0) }
