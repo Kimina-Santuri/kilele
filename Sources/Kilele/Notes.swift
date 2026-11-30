@@ -1,6 +1,6 @@
 import AppKit
 
-/// Kilele's link to the Tsuzuri notes workspace (~/Documents/notes): capture to Inbox, to-dos due today, Tasks cards in
+/// Kilele's link to the notes workspace (the folder Ngome uses, else ~/Documents/notes): capture to Inbox, to-dos due today, Tasks cards in
 /// progress, shelf files into notes, and opening Tsuzuri in iTerm. Files are written the way Tsuzuri writes them
 /// (checkboxes, Inbox list items, assets/ links), and notes-sync runs shortly after a change so the phone gets it.
 final class Notes: ObservableObject {
@@ -29,8 +29,22 @@ final class Notes: ObservableObject {
         didSet { UserDefaults.standard.set(target.rawValue, forKey: "captureTarget") }
     }
 
-    // KILELE_NOTES points Kilele at another folder (used to test against a copy of the notes).
-    let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KILELE_NOTES"] ?? NSHomeDirectory() + "/Documents/notes")
+    /// The notes folder, looked up on each use so a change in Ngome's Settings applies without restarting Kilele:
+    /// KILELE_NOTES (used to test against a copy of the notes), else the folder Ngome uses (`notesRoot` in Ngome's
+    /// status.json, when that folder exists), else ~/Documents/notes.
+    var root: URL { Self.currentRoot() }
+    static let builtInRoot = URL(fileURLWithPath: NSHomeDirectory() + "/Documents/notes")
+    static func currentRoot() -> URL {
+        if let e = ProcessInfo.processInfo.environment["KILELE_NOTES"] { return URL(fileURLWithPath: e) }
+        var isDir: ObjCBool = false
+        if let data = try? Data(contentsOf: NgomeLink.statusURL),
+           let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let p = o["notesRoot"] as? String, !p.isEmpty,
+           FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue {
+            return URL(fileURLWithPath: p)
+        }
+        return builtInRoot
+    }
     private var inbox: URL { root.appendingPathComponent("Inbox.md") }
     private let io = DispatchQueue(label: "kilele.notes")
     private var syncWork: DispatchWorkItem?
@@ -48,7 +62,7 @@ final class Notes: ObservableObject {
     init() {
         io.async { [weak self] in
             guard let self else { return }
-            let found = FileManager.default.fileExists(atPath: self.inbox.path)
+            let found = FileManager.default.fileExists(atPath: self.root.path)
             DispatchQueue.main.async { self.available = found }
         }
     }
@@ -59,7 +73,7 @@ final class Notes: ObservableObject {
         io.async { [weak self] in
             guard let self else { return }
             // Also re-check the workspace: access to Documents may have been allowed since launch.
-            let found = FileManager.default.fileExists(atPath: self.inbox.path)
+            let found = FileManager.default.fileExists(atPath: self.root.path)
             let todos = found ? self.scanTodos() : [], cards = found ? self.scanInProgress() : []
             DispatchQueue.main.async { self.available = found; self.todos = todos; self.inProgress = cards }
         }
@@ -197,7 +211,10 @@ final class Notes: ObservableObject {
     private func addToInbox(_ item: String, done: String) {
         io.async { [weak self] in
             guard let self else { return }
-            guard let text = try? String(contentsOf: self.inbox, encoding: .utf8) else { self.report("Couldn't open Inbox.md in your notes."); return }
+            // A notebook without an Inbox note yet (an Obsidian vault picked in Ngome) gets one, as Ngome's Capture does.
+            let existing = try? String(contentsOf: self.inbox, encoding: .utf8)
+            if existing == nil && FileManager.default.fileExists(atPath: self.inbox.path) { self.report("Couldn't open Inbox.md in your notes."); return }
+            let text = existing ?? "# Inbox\n\n-\n"
             var lines = text.components(separatedBy: "\n")
             if let i = lines.lastIndex(where: { $0.hasPrefix("- ") || $0 == "-" }) {
                 if lines[i].trimmingCharacters(in: .whitespaces) == "-" { lines[i] = item } else { lines.insert(item, at: i + 1) }
@@ -288,6 +305,8 @@ final class Notes: ObservableObject {
             let work = DispatchWorkItem {
                 let script = NSHomeDirectory() + "/bin/notes-sync"
                 guard FileManager.default.isExecutableFile(atPath: script) else { return }
+                // Only a git notebook syncs (same rule as Ngome); a notebook that stays on the Mac is left alone.
+                guard FileManager.default.fileExists(atPath: self.root.appendingPathComponent(".git").path) else { return }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: script)
                 p.arguments = [self.root.path]

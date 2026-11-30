@@ -147,3 +147,14 @@ Tabs are now **Now** (music), **Today** (calendar, countdown, studio), **Notes**
   showed Kata Kata (128 BPM · 1 day ago, Open in Live, ⚑ 8, ⌘K). ⌃⌥K brought Ngome up with the palette. Not tried:
   the shelf menus, Kilele's note buttons by click (the same links were checked with `open`), demo playback (no project
   has a demo yet), cover art (none set). The 2026-11-11 CPU changes were still uncommitted and are in this build too.
+- 2026-11-29: committed and pushed at the user's request (05fa683). Not released: 0.3.0 is still the latest release.
+
+## 2026-11-30: follows Ngome's notes folder
+
+- `Notes.root` is now looked up on each use: `KILELE_NOTES`, else `notesRoot` from Ngome's status.json when that
+  folder exists, else ~/Documents/notes. A change in Ngome's Settings applies without restarting Kilele.
+- notes-sync runs only when the folder is a git repo (same rule as Ngome). Capture creates `Inbox.md` (`# Inbox`)
+  when the notebook has none (an Obsidian vault). "Notes available" = the folder exists.
+- Verified: build; root resolution on four cases (no status file, missing folder, other folder, the real setting
+  = ~/Documents/notes). Installed. Not tried: an actual capture into a non-default notebook (the user's setting is
+  still ~/Documents/notes).
