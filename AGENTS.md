@@ -158,3 +158,9 @@ Tabs are now **Now** (music), **Today** (calendar, countdown, studio), **Notes**
 - Verified: build; root resolution on four cases (no status file, missing folder, other folder, the real setting
   = ~/Documents/notes). Installed. Not tried: an actual capture into a non-default notebook (the user's setting is
   still ~/Documents/notes).
+
+## 2026-11-30: Ngome notifications, DND look
+
+- Ngome notifications open the right item: `NgomeLink.notificationLink` matches title/body against status.json `notifications` (user confirmed click-through works).
+- BannerCatcher never closes a banner with Allow actions / "Notifications may include" (it had closed the macOS permission prompt, leaving Ngome denied).
+- DND indicator: off = dim outline moon; on = purple pill with filled moon and "Quiet" (or the Focus name). The user had read purple as off.

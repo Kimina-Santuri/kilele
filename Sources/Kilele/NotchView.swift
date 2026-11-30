@@ -755,17 +755,28 @@ struct CalendarsMenu: View {
 
 // MARK: Alerts tab (other apps' notifications)
 
-/// Do not disturb: a moon, lit while Kilele's quiet mode or a macOS Focus is on.
+/// Do not disturb. Off: a dim outline moon. On: a purple pill with a filled moon and "Quiet" (or the macOS Focus
+/// name), so the state reads at a glance instead of depending on which colour means on.
 struct QuietButton: View {
     @ObservedObject var alerts: Alerts
+    static let purple = Color(red: 0.62, green: 0.55, blue: 1)
     var body: some View {
         Button { alerts.toggleQuiet() } label: {
-            Image(systemName: alerts.silenced ? "moon.fill" : "moon").font(.system(size: 12))
-                .foregroundStyle(alerts.silenced ? Color(red: 0.62, green: 0.55, blue: 1) : .white.opacity(0.6))
+            if alerts.silenced {
+                HStack(spacing: 4) {
+                    Image(systemName: "moon.fill").font(.system(size: 10))
+                    Text(alerts.quiet ? "Quiet" : (alerts.systemFocus ?? "Focus")).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                }
+                .foregroundStyle(.black.opacity(0.85))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Self.purple))
+            } else {
+                Image(systemName: "moon").font(.system(size: 12)).foregroundStyle(.white.opacity(0.35))
+            }
         }
         .buttonStyle(.plain)
         .help(alerts.quiet ? "Do not disturb is on: notifications wait in Alerts. Click to turn off."
-              : alerts.systemFocus.map { "\($0) Focus is on in macOS. Click for Kilele's do not disturb too." } ?? "Do not disturb: hold notifications in Alerts")
+              : alerts.systemFocus.map { "\($0) Focus is on in macOS. Click for Kilele's do not disturb too." } ?? "Do not disturb is off. Click to hold notifications in Alerts.")
     }
 }
 
