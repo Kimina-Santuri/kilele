@@ -332,9 +332,16 @@ final class BannerCatcher {
                 let description = Self.attr(element, kAXDescriptionAttribute) as? String ?? ""
                 let banner = Banner(id: id, appName: description.components(separatedBy: ", ").first ?? "", title: texts["title"] ?? "",
                                     subtitle: texts["subtitle"] ?? "", body: texts["body"] ?? "")
-                guard DispatchQueue.main.sync(execute: { decide(banner) }) else { continue }
                 var names: CFArray?
                 AXUIElementCopyActionNames(element, &names)
+                // Never close a question: macOS's "Allow notifications?" prompt (and any banner with Allow/Don't
+                // Allow buttons) needs the user's click. Closing it counts as no, and the app ends up denied.
+                let actions = (names as? [String]) ?? []
+                let isQuestion = actions.contains { $0.localizedCaseInsensitiveContains("allow") }
+                    || banner.body.localizedCaseInsensitiveContains("notifications may include")
+                    || banner.appName.isEmpty
+                if isQuestion { continue }
+                guard DispatchQueue.main.sync(execute: { decide(banner) }) else { continue }
                 if let close = (names as? [String])?.first(where: { $0.hasPrefix("Name:Close") }) {
                     AXUIElementPerformAction(element, close as CFString)
                 }
