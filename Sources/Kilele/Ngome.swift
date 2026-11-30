@@ -30,6 +30,17 @@ final class NgomeLink: ObservableObject {
     @Published private(set) var playing: String?     // demo path playing in Kilele
 
     static let statusURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Ngome/status.json")
+    static let bundleID = "ke.co.kimina.ngome"
+
+    /// The ngome:// link of a notification Ngome posted (status.json keeps its last 30, newest first): same title,
+    /// and the body when several share one.
+    static func notificationLink(title: String, body: String) -> URL? {
+        guard let data = try? Data(contentsOf: statusURL), let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = o["notifications"] as? [[String: String]] else { return nil }
+        let same = list.filter { $0["title"] == title }
+        let pick = same.first { b in let nb = b["body"] ?? ""; return !nb.isEmpty && (body.contains(nb.prefix(60)) || nb.contains(body.prefix(60))) } ?? same.first
+        return pick?["url"].flatMap(URL.init(string:))
+    }
     static let audioExtensions: Set<String> = ["wav", "aif", "aiff", "mp3", "m4a", "flac", "aac", "ogg"]
     static var isInstalled: Bool { NSWorkspace.shared.urlForApplication(toOpen: URL(string: "ngome://today")!) != nil }
 

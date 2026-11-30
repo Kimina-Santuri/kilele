@@ -211,6 +211,8 @@ final class Alerts: ObservableObject {
     func open(_ alert: Alert) {
         // A peek made from a banner has no link yet; the record may have one by now.
         if let link = alert.link ?? all.first(where: { $0.id == alert.id })?.link, NSWorkspace.shared.open(link) { return }
+        // Ngome's notifications: the record keeps no link, so ask Ngome's status.json which item it was.
+        if alert.app == NgomeLink.bundleID, let link = NgomeLink.notificationLink(title: alert.title, body: alert.body), NSWorkspace.shared.open(link) { return }
         if let url = Self.appURL(alert.app) { NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
     }
 
