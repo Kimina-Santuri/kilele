@@ -38,7 +38,7 @@ final class Alerts: ObservableObject {
     var unread: Int { items.filter { $0.date > seenUntil }.count }
     /// Close macOS's banners and show them from the notch instead.
     @Published var replaceBanners = UserDefaults.standard.object(forKey: "replaceBanners") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(replaceBanners, forKey: "replaceBanners"); if replaceBanners { askForAccessibility() } }
+        didSet { UserDefaults.standard.set(replaceBanners, forKey: "replaceBanners"); if replaceBanners { askForAccessibility() }; banners.enabled = replaceBanners || quiet }
     }
     @Published private(set) var accessibility = AXIsProcessTrusted()
     /// Do not disturb (the moon by the camera button): no drop-downs, and macOS's banners are closed without showing,
@@ -69,13 +69,15 @@ final class Alerts: ObservableObject {
                      body: d["body"] as? String ?? "", date: Date(timeIntervalSince1970: when), link: nil)
     }
     private let banners = BannerCatcher()
+    private var focusStamp = ""
 
     init() {
         // The database is written through its WAL file; look every 2 s and read only when something changed.
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.publish() } // age out old ones
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }.tolerance = 0.5
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.publish() }.tolerance = 10 // age out old ones
         poll()
         banners.decide = { [weak self] banner in self?.caught(banner) ?? false }
+        banners.enabled = replaceBanners || quiet
     }
 
     func askForAccessibility() {
@@ -103,8 +105,15 @@ final class Alerts: ObservableObject {
                 let a = try? fm.attributesOfItem(atPath: Self.folder + name)
                 return "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)/\(a?[.size] as? Int ?? 0)"
             }.joined(separator: "|")
-            let focus = Self.readFocus()
-            DispatchQueue.main.async { if self.systemFocus != focus { self.systemFocus = focus } }
+            // The Focus files change rarely: parse them only when their dates do.
+            let focusStamp = ["Assertions.json", "ModeConfigurations.json"].map {
+                "\(((try? fm.attributesOfItem(atPath: NSHomeDirectory() + "/Library/DoNotDisturb/DB/" + $0))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+            }.joined(separator: "|")
+            if focusStamp != self.focusStamp {
+                self.focusStamp = focusStamp
+                let focus = Self.readFocus()
+                DispatchQueue.main.async { if self.systemFocus != focus { self.systemFocus = focus } }
+            }
             guard stamp != self.stamp else { return }
             let found = Self.read()
             if found != nil { self.stamp = stamp } // keep retrying while access is off
@@ -146,6 +155,7 @@ final class Alerts: ObservableObject {
     func toggleQuiet() {
         quiet.toggle()
         UserDefaults.standard.set(quiet, forKey: "quiet")
+        banners.enabled = replaceBanners || quiet
         let name = quiet ? "Kilele DND On" : "Kilele DND Off"
         DispatchQueue.global().async {
             let list = Self.run("/usr/bin/shortcuts", ["list"])
@@ -275,19 +285,27 @@ final class Alerts: ObservableObject {
     }
 }
 
-/// Watches Notification Center's banners through Accessibility, a few times a second on its own queue. The banner is
-/// an AXGroup with subrole AXNotificationCenterBanner, its AXIdentifier the notification's uuid, a description of
-/// "App, title, body", title/subtitle/body texts, and a "Close" action.
+/// Watches Notification Center's banners through Accessibility. The banner is an AXGroup with subrole
+/// AXNotificationCenterBanner, its AXIdentifier the notification's uuid, a description of "App, title, body",
+/// title/subtitle/body texts, and a "Close" action.
+///
+/// Light on the CPU (2026-12-05): Notification Center tells Kilele when it opens a window (an AXObserver), which starts
+/// a look at once; asking it every 0.3 s used to cost Kilele and Notification Center about as much again each. A slow
+/// tick stays as a fallback: every 3 s (every second without the observer) it reads the window count (a change means a full look), looks through
+/// everything every 10 s or so (3 s if the observer couldn't be set up), and every tick for 8 s after any change. It does nothing while `enabled` is false
+/// (banners not replaced and Quiet off).
 final class BannerCatcher {
     struct Banner { let id: Data; let appName: String; let title: String; let subtitle: String; let body: String }
     /// Asked on the main thread: true closes the banner.
     var decide: (Banner) -> Bool = { _ in false }
+    /// Set on the main thread; read on the queue (a plain flag, a late read costs one tick at most).
+    var enabled = true
     private let queue = DispatchQueue(label: "kilele.banners")
     private var handled: Set<Data> = []
 
     init() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 2, repeating: 0.3)
+        timer.schedule(deadline: .now() + 2, repeating: 1.0, leeway: .milliseconds(250))
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         self.timer = timer
@@ -297,25 +315,54 @@ final class BannerCatcher {
     /// Notification Center, found once and kept until it quits, rather than listing every running app each pass.
     private var center: NSRunningApplication?
     private var centerApp: AXUIElement?
-    private var lastWindowCount = -1, ticks = 0
+    private var observer: AXObserver?
+    private var lastWindowCount = -1, ticks = 0, trusted = false
     private var busyUntil = Date.distantPast
 
-    /// Every 0.3 s only the window count is read (one cheap question). A banner arrives as a new window, so a change
-    /// means a full look through the windows for the next 8 seconds; otherwise a full look happens every 3 s as a fallback.
-    private func tick() {
-        guard AXIsProcessTrusted() else { return }
+    private func tick(event: Bool = false) {
+        guard enabled else { return }
+        // AXIsProcessTrusted is a question to another process too: re-ask every 30 ticks, or while it's off.
+        if !trusted || ticks % 30 == 0 { trusted = AXIsProcessTrusted() }
+        guard trusted else { ticks += 1; return }
         if center == nil || center!.isTerminated {
             center = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.notificationcenterui" })
             centerApp = center.map { AXUIElementCreateApplication($0.processIdentifier) }
             if let centerApp { AXUIElementSetMessagingTimeout(centerApp, 0.5) }
             lastWindowCount = -1
+            watch()
         }
         guard let app = centerApp else { return }
+        // With the observer telling us about new windows, the count is only a safety net: read it every 3 s.
+        if observer != nil && !event && Date() >= busyUntil && ticks % 3 != 0 { ticks += 1; return }
         let windows = Self.attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         ticks += 1
-        if windows.count != lastWindowCount { lastWindowCount = windows.count; busyUntil = Date().addingTimeInterval(8) }
-        guard Date() < busyUntil || ticks % 10 == 0 else { return }
+        if event || windows.count != lastWindowCount { lastWindowCount = windows.count; busyUntil = Date().addingTimeInterval(8) }
+        // With the observer working, the idle fallback look can be rare (every 10 s); without it, every 3 s.
+        guard event || Date() < busyUntil || ticks % (observer == nil ? 3 : 10) == 0 else { return }
         scan(windows)
+    }
+
+    /// Asks Notification Center to say when it creates a window (a banner arriving). The observer's run-loop source
+    /// sits on the main run loop; its callback hands over to the queue.
+    private func watch() {
+        if let old = observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode) }
+        observer = nil
+        guard let center, let app = centerApp else { return }
+        var made: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, refcon in
+            guard let refcon else { return }
+            let me = Unmanaged<BannerCatcher>.fromOpaque(refcon).takeUnretainedValue()
+            me.queue.async { me.tick(event: true) }
+        }
+        let created = AXObserverCreate(center.processIdentifier, callback, &made)
+        guard created == .success, let made else { UserDefaults.standard.set("create failed \(created.rawValue)", forKey: "bannerWatch"); return }
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        let ok = [kAXWindowCreatedNotification, kAXUIElementDestroyedNotification].map {
+            AXObserverAddNotification(made, app, $0 as CFString, me) == .success
+        }
+        UserDefaults.standard.set("windowCreated=\(ok[0]) destroyed=\(ok[1])", forKey: "bannerWatch")  // for checking
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .defaultMode)
+        observer = made
     }
 
     private func scan(_ windows: [AXUIElement]) {

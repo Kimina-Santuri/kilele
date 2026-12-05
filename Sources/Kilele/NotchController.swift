@@ -163,7 +163,9 @@ final class NotchController {
         if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] e in self?.track(e.type); return e }) { monitors.append(local) }
 
         // Mouse-moved events don't always reach a panel that isn't key, so also check the pointer ten times a second.
-        poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.track(.mouseMoved) }
+        // Cheap when nothing moved: the full check runs only when the pointer or its button changed, or once a second.
+        poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.pollPointer() }
+        poll?.tolerance = 0.03
         model.open = { [weak self] tab, focusCapture in self?.open(tab, focusCapture: focusCapture) }
         wire()
         // Developer aid: `open -a Kilele --args --open today` starts with the notch open on a tab (for screenshots).
@@ -244,8 +246,25 @@ final class NotchController {
         NSPasteboard(name: .drag).types?.contains(.fileURL) ?? false
     }
 
+    private var lastPoll = (point: NSPoint(x: -1, y: -1), buttons: -1, at: Date.distantPast)
+    private func pollPointer() {
+        let point = NSEvent.mouseLocation, buttons = NSEvent.pressedMouseButtons, now = Date()
+        if point == lastPoll.point && buttons == lastPoll.buttons && now.timeIntervalSince(lastPoll.at) < 1 { return }
+        lastPoll = (point, buttons, now)
+        track(.mouseMoved)
+    }
+
+    /// The pointer was already well below the closed notch at the last check: nothing there can change.
+    private var farAway = false
     private func track(_ type: NSEvent.EventType) {
         let point = NSEvent.mouseLocation
+        // Fast path for mouse moves across the rest of the screen: one full pass on the way out (it resets hover
+        // state), then nothing until the pointer comes back near the top or the notch opens.
+        if !model.expanded && type != .leftMouseDragged && NSEvent.pressedMouseButtons & 1 == 0
+            && (point.y < screenFrame.maxY - 260 || point.x < screenFrame.midX - 500 || point.x > screenFrame.midX + 500) {
+            if farAway { return }
+            farAway = true
+        } else { farAway = false }
         // A held button counts as dragging (the 10 Hz check reports mouse moves even mid-drag); only files open the notch.
         let dragging = type == .leftMouseDragged || NSEvent.pressedMouseButtons & 1 != 0
         if !model.expanded {

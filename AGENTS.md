@@ -164,3 +164,20 @@ Tabs are now **Now** (music), **Today** (calendar, countdown, studio), **Notes**
 - Ngome notifications open the right item: `NgomeLink.notificationLink` matches title/body against status.json `notifications` (user confirmed click-through works).
 - BannerCatcher never closes a banner with Allow actions / "Notifications may include" (it had closed the macOS permission prompt, leaving Ngome denied).
 - DND indicator: off = dim outline moon; on = purple pill with filled moon and "Quiet" (or the Focus name). The user had read purple as off.
+
+## 2026-12-05: lighter on the CPU
+
+Measured with `sample` (10 s): the banner watcher (`BannerCatcher`) was the main cost, about 62 busy samples per 10 s,
+and asking Notification Center for its windows every 0.3 s cost NotificationCenter about as much again (both ~70 CPU
+minutes over 4 days of uptime).
+- `BannerCatcher` now registers an AXObserver on Notification Center (window created/destroyed) and looks at once when
+  told. The fallback tick is 1 s (leeway 250 ms): the window count every 3 s, a full look every ~10 s, every tick for
+  8 s after a change (3 s and 1 s cadences if the observer can't be set up). `AXIsProcessTrusted` re-asked every 30
+  ticks. Does nothing while banners aren't replaced and Quiet is off (`enabled`). `bannerWatch` in Kilele's defaults
+  records whether the observer registered.
+- Pointer: the 10 Hz poll runs `track` only when the pointer/button changed (or once a second); mouse moves far from
+  the closed notch (260 pt below the top or 500 pt to either side) take one full pass, then return early.
+- Alerts: Focus JSON parsed only when its files' dates change; timer tolerances.
+- Verified: observer registers (`windowCreated=true destroyed=true`) and fires (6 events for one banner); three test
+  banners from `osascript display notification` caught and kept; banner watcher ~8 busy samples per 10 s after start-up
+  (was 62). Installed in /Applications. Released as 0.4.1 (2026-12-05). Not checked: Quiet toggling, a second display.
