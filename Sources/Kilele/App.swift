@@ -4,6 +4,7 @@ import AppKit
 @main
 enum KileleApp {
     static func main() {
+        TileTest.runIfAsked()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

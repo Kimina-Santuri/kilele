@@ -5,7 +5,7 @@ import SwiftUI
 
 /// What the notch is showing. Updated on the main thread only.
 final class NotchModel: ObservableObject {
-    enum Tab { case now, today, alerts, notes, shelf }
+    enum Tab { case now, today, alerts, windows, notes, shelf }
 
     @Published var expanded = false
     @Published var tab: Tab = .now
@@ -48,6 +48,7 @@ final class NotchModel: ObservableObject {
     let mirror = Mirror()
     let updater = Updater()
     let alerts = Alerts()
+    let tiler = Tiler()
     private var hideHUD: DispatchWorkItem?
     private var hidePeek: DispatchWorkItem?
 
@@ -171,7 +172,7 @@ final class NotchController {
         // Developer aid: `open -a Kilele --args --open today` starts with the notch open on a tab (for screenshots).
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--open"), i + 1 < args.count {
-            let tab: NotchModel.Tab = ["now": .now, "today": .today, "alerts": .alerts, "notes": .notes, "shelf": .shelf][args[i + 1]] ?? .now
+            let tab: NotchModel.Tab = ["now": .now, "today": .today, "alerts": .alerts, "windows": .windows, "notes": .notes, "shelf": .shelf][args[i + 1]] ?? .now
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.heldOpen = true; self?.open(tab, focusCapture: false) }
         }
         model.agenda.startIfAllowed()
@@ -212,6 +213,9 @@ final class NotchController {
             if NgomeLink.isInstalled { self.model.ngome.openPalette() }
             else { self.model.flash(HUDEvent(symbol: "exclamationmark.triangle.fill", text: "Ngome isn't installed")) }
         }
+        // ⌃⌥T turns window tiling on or off.
+        hotKeys.register(key: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in self?.model.tiler.toggle() }
+        m.tiler.notify = { [weak m] symbol, text in m?.flash(HUDEvent(symbol: symbol, text: text)) }
         // Esc closes the notch while it's open.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.model.expanded, event.keyCode == UInt16(kVK_Escape) else { return event }
@@ -342,6 +346,7 @@ final class NotchController {
             model.notes.reload()
             model.slots.reload()
             model.ngome.reload()
+            model.tiler.reload()
         } else {
             heldOpen = false
             model.mirror.hide()

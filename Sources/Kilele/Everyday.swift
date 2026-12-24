@@ -78,25 +78,35 @@ final class AutoShelf: ObservableObject {
 final class HotKeys {
     private var handlers: [UInt32: () -> Void] = [:]
     private var refs: [EventHotKeyRef?] = []
+    private var lastID: UInt32 = 0
+    private let signature: OSType              // each set of shortcuts has its own, so they don't answer each other's keys
 
-    init() {
+    init(signature: OSType = 0x4B4C_4C45) {
+        self.signature = signature
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return noErr }
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             let me = Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue()
+            guard id.signature == me.signature else { return OSStatus(eventNotHandledErr) }
             DispatchQueue.main.async { me.handlers[id.id]?() }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
     }
 
     func register(key: Int, modifiers: Int, action: @escaping () -> Void) {
-        let id = UInt32(handlers.count + 1)
+        lastID += 1
+        let id = lastID
         handlers[id] = action
         var ref: EventHotKeyRef?
-        RegisterEventHotKey(UInt32(key), UInt32(modifiers), EventHotKeyID(signature: OSType(0x4B4C_4C45), id: id), GetApplicationEventTarget(), 0, &ref)
+        RegisterEventHotKey(UInt32(key), UInt32(modifiers), EventHotKeyID(signature: signature, id: id), GetApplicationEventTarget(), 0, &ref)
         refs.append(ref)
+    }
+
+    func removeAll() {
+        for r in refs { if let r { UnregisterEventHotKey(r) } }
+        refs = []; handlers = [:]
     }
 }
 

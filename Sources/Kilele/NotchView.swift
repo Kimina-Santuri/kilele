@@ -312,6 +312,7 @@ struct ExpandedView: View {
                     TabButton(title: "Now", selected: model.tab == .now) { model.tab = .now }
                     TabButton(title: "Today", selected: model.tab == .today) { model.tab = .today }
                     AlertsTabButton(model: model, alerts: model.alerts)
+                    TilesTabButton(model: model, tiler: model.tiler)
                 }
                 .frame(width: side, alignment: .leading)
                 Spacer(minLength: 0)
@@ -343,6 +344,7 @@ struct ExpandedView: View {
                     case .now: NowTab(player: player, lyrics: model.lyrics, outputs: model.outputs, tempo: model.tempo)
                     case .today: TodayTab(agenda: model.agenda, slots: model.slots, focus: model.focus, ngome: model.ngome)
                     case .alerts: AlertsTab(alerts: model.alerts)
+                    case .windows: TilesTab(tiler: model.tiler)
                     case .notes: NotesTab(notes: notes, focus: model.focus, memo: model.memo)
                     case .shelf: ShelfTab(shelf: shelf, notes: notes, autoShelf: model.autoShelf, dropping: model.dropping, ngome: model.ngome)
                     }
@@ -401,6 +403,7 @@ struct SettingsMenu: View {
             Divider()
             Text("⌃⌥Space  open or close the notch")
             Text("⌃⌥N  quick note")
+            Text("⌃⌥T  window tiling on or off")
             Divider()
             if let version = updater.available {
                 Button("Update to Kilele \(version)") { updater.install() }

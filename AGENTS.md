@@ -181,3 +181,22 @@ minutes over 4 days of uptime).
 - Verified: observer registers (`windowCreated=true destroyed=true`) and fires (6 events for one banner); three test
   banners from `osascript display notification` caught and kept; banner watcher ~8 busy samples per 10 s after start-up
   (was 62). Installed in /Applications. Released as 0.4.1 (2026-12-05). Not checked: Quiet toggling, a second display.
+
+## 2026-12-24: window tiling (Windows tab, ⌃⌥T)
+
+- User: arrange windows "like how the linux ricers do it" (no second monitor; Ngome beside another window).
+- `TileLayout.swift` = pure geometry (Two side by side, Main + stack, Columns, Grid, Spiral; gaps; main window's share; known
+  smallest widths). `Tiler.swift` = Accessibility: lists ordinary resizable windows on the current desktop, moves/resizes them,
+  "Put back" restores the frames from before the first arrangement. `TilesTab.swift` = the tab (an icon in the strip).
+- One click on a layout arranges once. "Keep tiled" / ⌃⌥T keeps arranging: AXObserver per app (new, closed, minimised, focus),
+  space/app/screen changes. Dragging a tiled window onto another swaps them; dragging its edge sets the split (mouse-up decides;
+  moves without a held button are ours and ignored). Everything is per screen; only the visible desktop is touched.
+- Keys while tiling is on (registered only then): ⌃⌥ arrows focus, ⌃⌥⇧ arrows swap, ⌃⌥ − = share, ⌃⌥↩ main, ⌃⌥L next layout,
+  ⌃⌥F leave the front app alone. `HotKeys` now has a signature per set, so two sets don't answer each other's ids.
+- Left alone by default: Ableton Live, Traktor, ZUIA, System Settings, Calculator (`tileFloating`).
+- All AX calls run on `kilele.tiler`; `_AXUIElementGetWindow` (private, via dlsym, falls back to matching frames).
+- Tests, neither starts the notch: `Kilele --tile-check` (geometry, 5) and `open -n -g build/Kilele.app --args --tile-live-check LOG`
+  (11; see-through windows of a helper process, no other app touched; launch with `open` so Kilele's own Accessibility grant
+  applies). `--tile-shot PNG` draws the tab. All pass 2026-12-24.
+- Installed in /Applications (previous copy: `build/Kilele-before-tiling.app`). Committed and pushed 2026-12-24, not released. **Not tried by hand:**
+  tiling real apps, drag to swap, drag an edge, the keys, the border, a second display.
